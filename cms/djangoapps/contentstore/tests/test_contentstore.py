@@ -2080,6 +2080,66 @@ class RerunCourseTest(ContentStoreTestCase):
         updates = self.store.get_item(dest_key.make_usage_key('course_info', 'updates'))
         assert updates.items == [{'id': 1, 'content': f'<a href="{dest_asset}">a</a>'}]
 
+    def test_rerun_course_points_earlier_run_files_at_rerun(self):
+        """
+        Links to files of an earlier run of the course point at the rerun when the rerun has the file.
+        """
+        source_course = CourseFactory.create(default_store=ModuleStoreEnum.Type.split)
+        for name in ('a.pdf', 'caf\u00e9.pdf'):
+            contentstore().save(StaticContent(
+                source_course.id.make_asset_key('asset', name), name, 'application/pdf', b'data',
+            ))
+        earlier = str(source_course.id.replace(run='earlier'))[len('course-v1:'):]
+        asset = f'/asset-v1:{earlier}+type@asset+block@'
+        unchanged = (
+            f'<a href="{asset}missing.pdf">missing</a>'
+            f'<a href="/asset-v1:other+{source_course.id.course}+earlier+type@asset+block@a.pdf">other course</a>'
+            f'<a href="/courses/course-v1:{earlier}/about">page</a>'
+            f'<a href="https://other.example.com{asset}a.pdf">other site</a>'
+        )
+        viewer = f'<iframe src="https://viewer.example.com/?url=https://{settings.LMS_BASE}%sa.pdf&embedded=true">'
+        unit = BlockFactory.create(category='vertical', parent=BlockFactory.create(
+            category='sequential', parent=BlockFactory.create(category='chapter', parent=source_course),
+        ))
+        html = BlockFactory.create(category='html', parent=unit, publish_item=True, data=(
+            f'<a href="{asset}a.pdf">a</a><a href="{asset}a.pdf#page=3">b</a><a href="{asset}caf%C3%A9.pdf">c</a>'
+            f'<p style="background:url({asset}a.pdf)">d</p><img srcset="{asset}a.pdf, {asset}a.pdf 2x">'
+            f'{viewer % asset}See {asset}a.pdf.{unchanged}'
+        ))
+        versioned = f'https://{settings.LMS_BASE}/assets/courseware/v1/0a1b'
+        videos = [
+            BlockFactory.create(category='video', parent=unit, publish_item=True, metadata={'handout': handout})
+            for handout in (
+                f'{asset}a.pdf',
+                f'https://{settings.CMS_BASE}{asset}a.pdf',
+                f'{versioned}{asset}a.pdf',
+                f'{asset}missing.pdf',
+                f'https://other.example.com{asset}a.pdf',
+            )
+        ]
+
+        dest_key = self.post_rerun_request(source_course.id)
+
+        dest_asset = f'/asset-v1:{str(dest_key)[len("course-v1:"):]}+type@asset+block@'
+        for branch in (ModuleStoreEnum.Branch.draft_preferred, ModuleStoreEnum.Branch.published_only):
+            with self.store.branch_setting(branch, dest_key):
+                rerun_html, *rerun_videos = [
+                    self.store.get_item(block.location.map_into_course(dest_key)) for block in (html, *videos)
+                ]
+            assert rerun_html.data == (
+                f'<a href="/static/a.pdf">a</a><a href="{dest_asset}a.pdf#page=3">b</a>'
+                f'<a href="{dest_asset}caf%C3%A9.pdf">c</a><p style="background:url({dest_asset}a.pdf)">d</p>'
+                f'<img srcset="{dest_asset}a.pdf, {dest_asset}a.pdf 2x">'
+                f'{viewer % dest_asset}See {dest_asset}a.pdf.{unchanged}'
+            )
+            assert [video.handout for video in rerun_videos] == [
+                f'{dest_asset}a.pdf',
+                f'https://{settings.CMS_BASE}{dest_asset}a.pdf',
+                f'{versioned}{dest_asset}a.pdf',
+                f'{asset}missing.pdf',
+                f'https://other.example.com{asset}a.pdf',
+            ]
+
     def test_rerun_course_succeeds_when_link_rewrite_fails(self):
         """
         A failure while rewriting links is logged, and the rerun is kept.

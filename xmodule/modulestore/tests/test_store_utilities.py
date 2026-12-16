@@ -112,6 +112,28 @@ class TestRewriteNonportableContentLinks(unittest.TestCase):
             '<img src="/assets/courseware/v1/0a1b/asset-v1:org+course+run1+type@asset+block/pic.jpg"/>',
             '<img src="/static/pic.jpg"/>',
         ),
+        # A /static/ link would not keep these working, so they use the destination course's asset key.
+        (
+            '<a href="/asset-v1:org+course+run1+type@asset+block@a.pdf#page=3">',
+            '<a href="/asset-v1:org+course+run2+type@asset+block@a.pdf#page=3">',
+        ),
+        (
+            '<a href="https://lms.example.com/assets/courseware/v1/0a1b/'
+            'asset-v1:org+course+run1+type@asset+block/caf%C3%A9.pdf">',
+            '<a href="/asset-v1:org+course+run2+type@asset+block@caf%C3%A9.pdf">',
+        ),
+        (
+            '<a href="/asset-v1:org+course+run1+type@asset+block@a.pdf?raw">',
+            '<a href="/asset-v1:org+course+run2+type@asset+block@a.pdf?raw">',
+        ),
+        (
+            '<img srcset="/asset-v1:org+course+run1+type@asset+block@a.png, /static/b.png 2x">',
+            '<img srcset="/asset-v1:org+course+run2+type@asset+block@a.png, /static/b.png 2x">',
+        ),
+        (
+            '<a href="/asset-v1:org+course+run1+type@asset+block@a.pdf?wmode=transparent">',
+            '<a href="/static/a.pdf?wmode=transparent">',
+        ),
         # Links to another course's assets are left alone.
         (
             '<a href="/asset-v1:org+course+run1_v2+type@asset+block@a.pdf">',

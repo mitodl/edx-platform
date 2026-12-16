@@ -10,7 +10,7 @@ import re
 from collections import defaultdict
 from contextlib import contextmanager
 from datetime import datetime, timezone
-from urllib.parse import quote_plus, urlencode, urlparse, urlunparse
+from urllib.parse import quote_plus, unquote, urlencode, urlparse, urlunparse
 from uuid import uuid4
 
 from bs4 import BeautifulSoup
@@ -96,6 +96,7 @@ from openedx.core.lib.teams_config import CONTENT_GROUPS_FOR_TEAMS, TEAM_SCHEME
 from openedx.features.content_type_gating.models import ContentTypeGatingConfig
 from openedx.features.content_type_gating.partitions import CONTENT_TYPE_GATING_SCHEME
 from openedx.features.course_experience.waffle import ENABLE_COURSE_ABOUT_SIDEBAR_HTML
+from xmodule.contentstore.django import contentstore
 from xmodule.course_block import DEFAULT_START_DATE  # lint-amnesty, pylint: disable=wrong-import-order
 from xmodule.data import CertificatesDisplayBehaviors
 from xmodule.library_tools import LegacyLibraryToolsService
@@ -2574,17 +2575,48 @@ def can_publish_alone(store, block, parent_location=None):
     )
 
 
-def _rewrite_block_links_for_rerun(block, source_course_key, dest_course_key):
+def _point_other_run_files_at_source(text, source_course_key, file_names):
     """
-    Points the block's links to the source course at the rerun, and returns whether any changed.
+    Points links to files of any other run of the source course at the source course, so that the rerun
+    treats them as links to the source course's own files.
+
+    Courses rerun before links were rewritten still link to the runs they were copied from. Only files in
+    `file_names`, the files the rerun has, are repointed: the other run may hold the only copy of the rest.
+    Links to another site are left alone too, because it does not have the rerun.
+    """
+    if source_course_key.deprecated:
+        return text
+    pattern = re.compile(
+        r'((?://(?P<host>[^/\s"\'<>]+)(?:/assets/courseware/v1/[0-9a-f]+)?/)?'
+        r'asset-v1:' + re.escape(f'{source_course_key.org}+{source_course_key.course}+') + ')'
+        r'[^+\s"\'<>]+'
+        # The name can't end in "." or ":", which would be punctuation after the link.
+        r'(\+type@asset\+block[@/])([\w\-~.:%]*[\w\-~%])'
+    )
+    own_hosts = (None, settings.LMS_BASE, settings.CMS_BASE)
+
+    def replace(match):
+        prefix, host, block_prefix, name = match.groups()
+        if host not in own_hosts or unquote(name) not in file_names:
+            return match.group(0)
+        return prefix + source_course_key.run + block_prefix + name
+
+    return pattern.sub(replace, text)
+
+
+def _rewrite_block_links_for_rerun(block, source_course_key, dest_course_key, file_names):
+    """
+    Points the block's links to the source course at the rerun, and returns whether any changed. Links to
+    files of other runs of the source course are included when the rerun has the file (`file_names`).
 
     In the `data` field (HTML and problem content), quoted links to the source course's files first become
-    portable /static/ paths, as on course import. Then, in every content and settings field, including
+    portable, as on course import. Then, in every content and settings field, including
     nested values such as course update content or PDF textbook chapter URLs, the remaining references to
     the source course's keys become the rerun's keys.
     """
     def rewrite_value(value):
         if isinstance(value, str):
+            value = _point_other_run_files_at_source(value, source_course_key, file_names)
             return replace_course_references(value, source_course_key, dest_course_key)
         if isinstance(value, list):
             return [rewrite_value(item) for item in value]
@@ -2599,7 +2631,8 @@ def _rewrite_block_links_for_rerun(block, source_course_key, dest_course_key):
         value = getattr(block, name)
         new_value = value
         if name == 'data' and isinstance(value, str):
-            new_value = rewrite_nonportable_content_links(source_course_key, dest_course_key, value)
+            new_value = _point_other_run_files_at_source(value, source_course_key, file_names)
+            new_value = rewrite_nonportable_content_links(source_course_key, dest_course_key, new_value)
         new_value = rewrite_value(new_value)
         if new_value != value:
             setattr(block, name, new_value)
@@ -2607,11 +2640,13 @@ def _rewrite_block_links_for_rerun(block, source_course_key, dest_course_key):
     return changed
 
 
-def _rewrite_rerun_block_links(store, block, parent_location, source_course_key, dest_course_key, user_id):
+def _rewrite_rerun_block_links(
+    store, block, parent_location, source_course_key, dest_course_key, file_names, user_id
+):
     """
     Points one rerun block's links to the source course at the rerun, in its draft and published versions.
     """
-    changed = _rewrite_block_links_for_rerun(block, source_course_key, dest_course_key)
+    changed = _rewrite_block_links_for_rerun(block, source_course_key, dest_course_key, file_names)
     # These categories have no draft: updating one publishes it.
     if block.location.block_type in DIRECT_ONLY_CATEGORIES:
         if changed:
@@ -2631,14 +2666,16 @@ def _rewrite_rerun_block_links(store, block, parent_location, source_course_key,
                 published = store.get_item(block.location)
             except ItemNotFoundError:
                 return
-            if _rewrite_block_links_for_rerun(published, source_course_key, dest_course_key):
+            if _rewrite_block_links_for_rerun(published, source_course_key, dest_course_key, file_names):
                 store.update_item(published, user_id)
 
 
 def rewrite_rerun_course_links(source_course_key, dest_course_key, user_id):
     """
     Points a new rerun's links to the source course at the rerun itself, in both the draft and published
-    versions, so they keep working when the source course's files are deleted or locked.
+    versions, so they keep working when the source course's files are deleted or locked. Links to files of
+    the course's other runs, left by reruns made before this rewrite existed, are included when the rerun has
+    the file.
 
     A block is updated and published again only when that publishes nothing else, so it still shows no
     changes. Otherwise its draft and its published version are updated separately, so the author's
@@ -2646,6 +2683,8 @@ def rewrite_rerun_course_links(source_course_key, dest_course_key, user_id):
     the published version. A failure on one block is logged and the others are still updated.
     """
     store = modulestore()
+    assets, __ = contentstore().get_all_content_for_course(dest_course_key)
+    file_names = {asset['asset_key'].block_id for asset in assets}
     with store.bulk_operations(dest_course_key):
         with store.branch_setting(ModuleStoreEnum.Branch.draft_preferred, dest_course_key):
             draft_blocks = store.get_items(dest_course_key)
@@ -2658,7 +2697,7 @@ def rewrite_rerun_course_links(source_course_key, dest_course_key, user_id):
                 try:
                     parent_location = parents.get(BlockKey.from_usage_key(block.location))
                     _rewrite_rerun_block_links(
-                        store, block, parent_location, source_course_key, dest_course_key, user_id
+                        store, block, parent_location, source_course_key, dest_course_key, file_names, user_id
                     )
                 except Exception:  # pylint: disable=broad-except
                     log.exception(f'Could not point the links in {block.location} at rerun {dest_course_key}')
@@ -2669,7 +2708,7 @@ def rewrite_rerun_course_links(source_course_key, dest_course_key, user_id):
                 if BlockKey.from_usage_key(block.location) in draft_keys:
                     continue
                 try:
-                    if _rewrite_block_links_for_rerun(block, source_course_key, dest_course_key):
+                    if _rewrite_block_links_for_rerun(block, source_course_key, dest_course_key, file_names):
                         store.update_item(block, user_id)
                 except Exception:  # pylint: disable=broad-except
                     log.exception(f'Could not point the links in {block.location} at rerun {dest_course_key}')

@@ -27,6 +27,7 @@ def rewrite_nonportable_content_links(source_course_id, dest_course_id, text):
          /c4x/<org>/<course>/asset/<name> -> /static/<name>
          [<host>]/asset-v1:<org>+<course>+<run>+type@asset+block@<name> -> /static/<name>
          [<host>]/assets/courseware/v1/<hash>/asset-v1:<org>+<course>+<run>+type@asset+block/<name> -> /static/<name>
+         (or the dest course's /asset-v1:...@<name> when a /static/ link would not keep working)
          /jump_to/i4x://<org>/<course>/<category>/<name> -> /jump_to_id/<id>
     """
 
@@ -34,6 +35,17 @@ def rewrite_nonportable_content_links(source_course_id, dest_course_id, text):
         quote = match.group('quote')
         block_id = match.group('block_id')
         return quote + '/static/' + block_id + quote
+
+    def asset_v1_link_substitution(match):
+        # Rendering a /static/ link drops its #fragment, encodes a percent-encoded name a second time,
+        # leaves ?raw links alone and reads a whole srcset list as one name, so point these links at the
+        # destination course's asset key instead.
+        block_id = match.group('block_id')
+        if not re.search(r'[#%,\s]|\?raw$', block_id):
+            return portable_asset_link_subtitution(match)
+        quote = match.group('quote')
+        dest_prefix = str(dest_course_id.make_asset_key('asset', placeholder_id)).removesuffix(placeholder_id)
+        return quote + '/' + dest_prefix.lstrip('/') + block_id + quote
 
     def portable_jump_to_link_substitution(match):
         quote = match.group('quote')
@@ -65,7 +77,7 @@ def rewrite_nonportable_content_links(source_course_id, dest_course_id, text):
             + r'[@/](?P<block_id>[^\'"]*?)'
         )
         try:
-            text = _prefix_only_url_replace_regex(asset_v1_pattern).sub(portable_asset_link_subtitution, text)
+            text = _prefix_only_url_replace_regex(asset_v1_pattern).sub(asset_v1_link_substitution, text)
         except Exception as exc:  # pylint: disable=broad-except
             logging.warning("Error producing regex substitution %r for text = %r.\n\nError msg = %s", asset_v1_pattern, text, str(exc))  # lint-amnesty, pylint: disable=line-too-long
 
