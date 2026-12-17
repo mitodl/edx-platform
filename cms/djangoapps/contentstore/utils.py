@@ -100,10 +100,10 @@ from xmodule.contentstore.django import contentstore
 from xmodule.course_block import DEFAULT_START_DATE  # lint-amnesty, pylint: disable=wrong-import-order
 from xmodule.data import CertificatesDisplayBehaviors
 from xmodule.library_tools import LegacyLibraryToolsService
-from xmodule.modulestore import ModuleStoreEnum  # pylint: disable=wrong-import-order
-from xmodule.modulestore.django import modulestore  # pylint: disable=wrong-import-order
+from xmodule.modulestore import ModuleStoreEnum  # lint-amnesty, pylint: disable=wrong-import-order
+from xmodule.modulestore.django import modulestore  # lint-amnesty, pylint: disable=wrong-import-order
 from xmodule.modulestore.draft_and_published import DIRECT_ONLY_CATEGORIES  # pylint: disable=wrong-import-order
-from xmodule.modulestore.exceptions import ItemNotFoundError  # pylint: disable=wrong-import-order
+from xmodule.modulestore.exceptions import ItemNotFoundError  # lint-amnesty, pylint: disable=wrong-import-order
 from xmodule.modulestore.store_utilities import rewrite_nonportable_content_links  # pylint: disable=wrong-import-order
 from xmodule.partitions.partitions_service import (
     get_all_partitions_for_course,  # lint-amnesty, pylint: disable=wrong-import-order
@@ -2586,9 +2586,10 @@ def _point_other_run_files_at_source(text, source_course_key, file_names):
     """
     if source_course_key.deprecated:
         return text
+    course_prefix = re.escape(f'{source_course_key.org}+{source_course_key.course}+')
     pattern = re.compile(
         r'((?://(?P<host>[^/\s"\'<>]+)(?:/assets/courseware/v1/[0-9a-f]+)?/)?'
-        r'asset-v1:' + re.escape(f'{source_course_key.org}+{source_course_key.course}+') + ')'
+        rf'asset-v1:{course_prefix})'
         r'[^+\s"\'<>]+'
         # The name can't end in "." or ":", which would be punctuation after the link.
         r'(\+type@asset\+block[@/])([\w\-~.:%]*[\w\-~%])'

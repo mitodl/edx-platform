@@ -45,6 +45,8 @@ def rewrite_nonportable_content_links(source_course_id, dest_course_id, text):
             return portable_asset_link_subtitution(match)
         quote = match.group('quote')
         dest_prefix = str(dest_course_id.make_asset_key('asset', placeholder_id)).removesuffix(placeholder_id)
+        # The other links of a srcset list point at the destination course too.
+        block_id = block_id.replace(source_asset_v1_prefix, dest_prefix.removesuffix('@'))
         return quote + '/' + dest_prefix.lstrip('/') + block_id + quote
 
     def portable_jump_to_link_substitution(match):
@@ -68,9 +70,10 @@ def rewrite_nonportable_content_links(source_course_id, dest_course_id, text):
     # The pattern above is not regex-escaped, so it only works for old-style keys; build the new-style
     # asset key prefix by hand.
     if all(getattr(source_course_id, field, None) for field in ('org', 'course', 'run')):
-        asset_v1_prefix = re.escape(
+        source_asset_v1_prefix = (
             f'asset-v1:{source_course_id.org}+{source_course_id.course}+{source_course_id.run}+type@asset+block'
         )
+        asset_v1_prefix = re.escape(source_asset_v1_prefix)
         asset_v1_pattern = (
             r'(?:(?:https?:)?//[^/\'"\s]+)?(?:/assets/courseware/v1/[0-9a-f]+)?/'
             + asset_v1_prefix

@@ -131,6 +131,12 @@ class TestRewriteNonportableContentLinks(unittest.TestCase):
             '<img srcset="/asset-v1:org+course+run2+type@asset+block@a.png, /static/b.png 2x">',
         ),
         (
+            '<img srcset="/asset-v1:org+course+run1+type@asset+block@a.png, '
+            'https://lms.example.com/asset-v1:org+course+run1+type@asset+block@b.png 2x">',
+            '<img srcset="/asset-v1:org+course+run2+type@asset+block@a.png, '
+            'https://lms.example.com/asset-v1:org+course+run2+type@asset+block@b.png 2x">',
+        ),
+        (
             '<a href="/asset-v1:org+course+run1+type@asset+block@a.pdf?wmode=transparent">',
             '<a href="/static/a.pdf?wmode=transparent">',
         ),
